@@ -11,8 +11,10 @@ android {
         applicationId = "com.storylistener"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+        // Phones only: leaves out the translator's large x86 emulator libraries.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // A personal signing key, kept out of the repository. With the same key, a rebuilt APK installs
     // over the old one and keeps your progress. Without it, Gradle's default debug key is used.
@@ -35,6 +37,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

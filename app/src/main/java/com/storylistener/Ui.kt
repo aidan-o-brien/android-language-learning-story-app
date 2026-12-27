@@ -1,12 +1,15 @@
 package com.storylistener
 
 import android.content.Context
+import android.content.Intent
+import android.speech.tts.Voice
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +28,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -267,6 +273,17 @@ private fun Reader(app: App, storyId: Long, onBack: () -> Unit) {
     var chapterMenu by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     if (about) About(app, state.story!!, state.sentences) { about = false }
+    var voices by remember { mutableStateOf(false) }
+    if (voices) {
+        BackHandler { voices = false }
+        VoiceScreen(app, state.story!!.lang, state.sentences.getOrNull(state.index)?.text.orEmpty()) { voices = false }
+        return
+    }
+    var tapped by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    tapped?.let { (word, index) ->
+        WordSheet(app, word, state.story!!.lang, state.story!!.notes, { player.seek(index) }) { tapped = null }
+    }
+    val locale = remember(storyId) { Locale.forLanguageTag(state.story!!.lang) }
 
     Scaffold(
         topBar = {
@@ -285,6 +302,7 @@ private fun Reader(app: App, storyId: Long, onBack: () -> Unit) {
                             }
                         }
                     }
+                    IconButton({ player.pause(); voices = true }) { Icon(Icons.Default.RecordVoiceOver, "Voice") }
                     IconButton({ about = true }) { Icon(Icons.Default.Info, "Vocabulary and difficulty") }
                 },
             )
@@ -330,8 +348,10 @@ private fun Reader(app: App, storyId: Long, onBack: () -> Unit) {
                         addStyle(SpanStyle(color = highlight, fontWeight = FontWeight.Bold), spoken.first, spoken.last + 1)
                     }
                 }
+                var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 Text(
                     text,
+                    onTextLayout = { layout = it },
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -340,8 +360,25 @@ private fun Reader(app: App, storyId: Long, onBack: () -> Unit) {
                             if (current) MaterialTheme.colorScheme.secondaryContainer
                             else MaterialTheme.colorScheme.surface
                         )
-                        .clickable { player.seek(i) }
-                        .padding(8.dp),
+                        .padding(8.dp)
+                        // Tap a word for its meaning; tap elsewhere or hold to read from this sentence.
+                        .pointerInput(sentence, i) {
+                            detectTapGestures(
+                                onLongPress = { player.seek(i) },
+                                onTap = { point ->
+                                    val word = layout?.let { l ->
+                                        val near = l.getOffsetForPosition(point)
+                                        listOf(near, near - 1)
+                                            .firstOrNull { it in sentence.text.indices && l.getBoundingBox(it).contains(point) }
+                                            ?.let { TextProcessing.wordAt(sentence.text, it, locale) }
+                                    }
+                                    if (word == null) player.seek(i) else {
+                                        player.pause()
+                                        tapped = word to i
+                                    }
+                                },
+                            )
+                        },
                 )
             }
         }
@@ -396,10 +433,127 @@ private fun Words(app: App, mode: String) {
         Text("${all.size} different words · ${all.sumOf { it.count }} heard in total", Modifier.padding(16.dp))
         OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             label = { Text("Search") }, singleLine = true)
+        var tapped by remember { mutableStateOf<String?>(null) }
+        val tag = LANGUAGES.first { base(it) == mode }
+        tapped?.let { WordSheet(app, it, tag, "", null) { tapped = null } }
         LazyColumn {
             items(words, key = { it.word }) {
-                ListItem(headlineContent = { Text(it.word) }, trailingContent = { Text("${it.count}×") })
+                ListItem(
+                    headlineContent = { Text(it.word) },
+                    trailingContent = { Text("${it.count}×") },
+                    modifier = Modifier.clickable { tapped = it.word },
+                )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WordSheet(
+    app: App, word: String, tag: String, notes: String, readFromHere: (() -> Unit)?, onClose: () -> Unit,
+) {
+    val locale = remember(tag) { Locale.forLanguageTag(tag) }
+    var translation by remember(word) { mutableStateOf<Result<String>?>(null) }
+    LaunchedEffect(word) { Translator.toEnglish(word, tag) { translation = it } }
+    val heard = remember(word) {
+        val key = TextProcessing.words(word, locale).singleOrNull()
+        app.store.words().firstOrNull { it.lang == base(tag) && it.word == key }?.count ?: 0
+    }
+    ModalBottomSheet(onDismissRequest = onClose) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            Text(word, style = MaterialTheme.typography.headlineMedium)
+            val result = translation
+            if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else result.fold(
+                { Text(it, style = MaterialTheme.typography.titleLarge) },
+                { Text(it.message.orEmpty(), color = MaterialTheme.colorScheme.error) },
+            )
+            TextProcessing.gloss(notes, word, locale)?.let { Text("In this story's notes: $it") }
+            Text("Heard $heard×")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ app.player.say(word, tag) }) { Text("Say it") }
+                if (readFromHere != null) Button({ readFromHere(); onClose() }) { Text("Read from here") }
+            }
+            Text("Translated by Google", style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.navigationBarsPadding())
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceScreen(app: App, tag: String, sample: String, onClose: () -> Unit) {
+    val player = app.player
+    val context = LocalContext.current
+    var choice by remember { mutableStateOf(player.voiceChoice(tag)) }
+    var key by remember { mutableStateOf(player.cloudKey) }
+    var typed by remember { mutableStateOf("") }
+    var cloud by remember { mutableStateOf<Result<List<CloudVoice>>?>(null) }
+    val phone = remember { player.phoneVoices(tag) }
+    val state by player.state.collectAsState()
+    LaunchedEffect(key) {
+        cloud = null
+        if (key.isNotEmpty()) player.cloudVoices(tag) { cloud = it }
+    }
+    fun choose(value: String) {
+        choice = value
+        player.setVoiceChoice(tag, value)
+        player.say(sample.take(200), tag)
+    }
+
+    @Composable
+    fun option(label: String, value: String) {
+        Row(Modifier.fillMaxWidth().clickable { choose(value) }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(choice == value, { choose(value) })
+            Text(label)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("${languageName(base(tag))} voice") },
+                navigationIcon = { IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        },
+    ) { padding ->
+            Column(
+                Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                Arrangement.spacedBy(4.dp),
+            ) {
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Text("AI voice (most natural)", style = MaterialTheme.typography.titleMedium)
+                if (key.isEmpty()) {
+                    Text("Uses Google Cloud Text-to-Speech with your own API key. It needs internet, and Google charges beyond its monthly free allowance.")
+                    OutlinedTextField(typed, { typed = it }, label = { Text("API key") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                    TextButton({ player.cloudKey = typed; key = player.cloudKey }, enabled = typed.isNotBlank()) {
+                        Text("Save key")
+                    }
+                } else {
+                    val result = cloud
+                    if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else result.fold(
+                        { list ->
+                            if (list.isEmpty()) Text("Google has no AI voice for this language.")
+                            list.forEach { option(it.label, "cloud:${it.name}") }
+                        },
+                        { Text("Couldn't get voices: ${it.message}", color = MaterialTheme.colorScheme.error) },
+                    )
+                    TextButton({ player.cloudKey = ""; key = "" }) { Text("Remove API key") }
+                }
+                HorizontalDivider()
+                Text("Phone voices (free)", style = MaterialTheme.typography.titleMedium)
+                option("Automatic", "")
+                phone.forEachIndexed { i, voice ->
+                    val quality = if (voice.quality >= Voice.QUALITY_HIGH) " · high quality" else ""
+                    val online = if (voice.isNetworkConnectionRequired) " · online" else ""
+                    option("Voice ${i + 1} · ${voice.locale.country}$quality$online", "phone:${voice.name}")
+                }
+                TextButton({
+                    runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+                }) { Text("Phone speech settings") }
         }
     }
 }

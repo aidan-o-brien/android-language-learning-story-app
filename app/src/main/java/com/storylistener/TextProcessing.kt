@@ -175,6 +175,28 @@ object TextProcessing {
             .filter { token -> token.any { it.isLetter() } }
             .map { it.lowercase(locale).replace('’', '\'') }
 
+    /** The word covering character [index], or null if that is a space, punctuation or a number. */
+    fun wordAt(sentence: String, index: Int, locale: Locale): String? {
+        var start = 0
+        for (token in split(sentence, BreakIterator.getWordInstance(locale))) {
+            if (index < start + token.length) return token.takeIf { index >= start && it.any(Char::isLetter) }
+            start += token.length
+        }
+        return null
+    }
+
+    /** The meaning given for [word] in the key-word bullets of the story notes. */
+    fun gloss(notes: String, word: String, locale: Locale): String? {
+        val wanted = words(word, locale).singleOrNull() ?: return null
+        return notes.lines()
+            .filter { it.startsWith("•") || it.startsWith("- ") || it.startsWith("* ") }
+            .map { it.drop(1).trim() }
+            .firstOrNull { wanted in words(it.split(glossSeparator, 2)[0], locale) && glossSeparator in it }
+            ?.split(glossSeparator, 2)?.get(1)?.trim()
+    }
+
+    private val glossSeparator = Regex("""\s*[:=—–]\s*|\s+-\s+""")
+
     private fun split(text: String, breaks: BreakIterator): List<String> {
         breaks.setText(text)
         val parts = mutableListOf<String>()
