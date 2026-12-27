@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.zip
+# signing keys and secrets never go in this public repo
+*.keystore
+*.jks
+.env
