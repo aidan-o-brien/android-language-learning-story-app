@@ -4,28 +4,28 @@ Import a PDF story and have your phone read it aloud. Tracks your place in each 
 many times you've heard each word. Android 8.0 or newer.
 
 ## Using it
-1. Pick a language mode at the top. Stories and words are shown for that language only.
-2. Tap **Copy a story prompt for Claude**, fill in the level and topic in the Claude app, and share the
-   PDF back to Story Listener (or tap **Import PDF**).
-3. Press play. Tap any sentence to jump to it. The list icon picks a chapter; the info icon shows
-   new vocabulary and the grammar notes.
-4. Tap a word to see it in English (tap elsewhere in a sentence, or hold it, to read from there).
-5. The **Words** tab lists every word you've heard in the current language.
+The idea is a loop: get a story, listen to it, keep the words you didn't know, and have them come back
+in the next story.
 
-## Voices
-The voice icon in a story lets you pick among your phone's voices (free), or use a much more natural
-AI voice from Google Cloud Text-to-Speech ("Chirp 3: HD"). For the AI voice:
+1. Pick a language mode at the top.
+2. Tap **Make my next story**, choose a level, length and topic, and send the request to the Claude app.
+   It asks Claude to reuse the words you're learning. Share the PDF back to Story Listener.
+3. Press play. Tap a word to see it in English and **Save for review**; saved words are underlined.
+   Tap elsewhere in a sentence, or hold it, to read from there.
+4. **Review** brings saved words back as flashcards, after 1, 3, 7, 14, 30, then 60 days.
+   "Forgot" starts a card again. *Listen first* plays the sentence before showing it.
+5. **Progress** shows your streak, daily goal and last seven days, and saves or restores a backup.
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and turn on billing.
-2. Enable the **Cloud Text-to-Speech API**.
-3. Under **APIs & Services → Credentials**, create an API key and restrict it to that API.
-4. Paste it into the app's voice screen. Never commit it to this repository.
+### Listening practice
+Under each story (swipe the row to see them all):
+- **Hide text**: listen first, tap a sentence to reveal it.
+- **English**: the current sentence's translation underneath.
+- **Pause to repeat**: a gap after each sentence for you to say it.
+- **Slow replay**: each sentence again, slower. Its words are counted once.
+- **Sleep timer**: 10, 20 or 30 minutes, stopping at the end of a sentence.
 
-Google gives a monthly free allowance and charges beyond it: check
-[current pricing](https://cloud.google.com/text-to-speech/pricing). Setting a budget alert is sensible.
-The text of your stories is sent to Google when this voice is used. Audio is cached on the phone.
-
-Word translation runs on the phone (Google ML Kit), after a one-off download per language.
+The list icon picks a chapter, the info icon shows new vocabulary and grammar notes, and the **Words**
+tab lists every word you've heard.
 
 A word is counted when its sentence has been read to the end, so skipping doesn't count and
 listening again does.

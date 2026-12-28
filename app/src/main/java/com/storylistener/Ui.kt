@@ -43,24 +43,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val LANGUAGES = listOf(
+internal val LANGUAGES = listOf(
     "es-ES", "es-MX", "fr-FR", "de-DE", "it-IT", "pt-BR", "pt-PT", "nl-NL", "sv-SE", "pl-PL",
     "ru-RU", "el-GR", "tr-TR", "ar", "hi-IN", "ja-JP", "zh-CN", "zh-TW", "ko-KR", "en-GB",
 )
 
-private fun languageName(tag: String) = Locale.forLanguageTag(tag).getDisplayName(Locale.ENGLISH)
+internal fun languageName(tag: String) = Locale.forLanguageTag(tag).getDisplayName(Locale.ENGLISH)
 
-private fun base(tag: String) = TextProcessing.baseLanguage(tag)
-
-private fun storyPrompt(language: String) = """
-Write a story in $language at [A2] level, about [topic], in 3 chapters of about 300 words each.
-Make it a PDF with selectable text (not an image), using a font that supports the language.
-Start with the story title in large type. Give each chapter a numbered heading in $language (like "Chapter 1"), larger than the body text. No translations, headers or footers in the story.
-After the story, add a section headed exactly STORY NOTES, written in English, in normal body-size text:
-Level: (the CEFR level, A1 to C2)
-Grammar: two or three sentences on how hard the grammar is and which tenses and structures it uses.
-Vocabulary: one sentence on the themes and difficulty, then up to 12 key words, one bullet each with its meaning.
-""".trim()
+internal fun base(tag: String) = TextProcessing.baseLanguage(tag)
 
 @OptIn(ExperimentalMaterial3Api::class)
 
@@ -70,6 +60,7 @@ fun AppUi(app: App, incoming: Uri?, setIncoming: (Uri?) -> Unit) {
     MaterialTheme(colorScheme = colors) {
         var openStory by rememberSaveable { mutableStateOf<Long?>(null) }
         var tab by rememberSaveable { mutableStateOf(0) }
+        var making by rememberSaveable { mutableStateOf(false) }
         val context = LocalContext.current
         val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
         val version by app.store.version.collectAsState()
@@ -90,8 +81,12 @@ fun AppUi(app: App, incoming: Uri?, setIncoming: (Uri?) -> Unit) {
             }
         }
 
+        val due = remember(version, mode) { app.store.cards(mode).count { it.due <= Learning.today() } }
         val id = openStory
-        if (id != null) {
+        if (making) {
+            BackHandler { making = false }
+            NextStoryScreen(app, mode) { making = false }
+        } else if (id != null) {
             BackHandler { openStory = null }
             Reader(app, id) { openStory = null }
         } else {
@@ -122,8 +117,13 @@ fun AppUi(app: App, incoming: Uri?, setIncoming: (Uri?) -> Unit) {
                     NavigationBar {
                         NavigationBarItem(tab == 0, { tab = 0 },
                             { Icon(Icons.AutoMirrored.Filled.MenuBook, null) }, label = { Text("Stories") })
-                        NavigationBarItem(tab == 1, { tab = 1 },
+                        NavigationBarItem(tab == 1, { tab = 1 }, {
+                            BadgedBox({ if (due > 0) Badge { Text("$due") } }) { Icon(Icons.Default.Style, null) }
+                        }, label = { Text("Review") })
+                        NavigationBarItem(tab == 2, { tab = 2 },
                             { Icon(Icons.Default.Translate, null) }, label = { Text("Words") })
+                        NavigationBarItem(tab == 3, { tab = 3 },
+                            { Icon(Icons.Default.Insights, null) }, label = { Text("Progress") })
                     }
                 },
                 floatingActionButton = {
@@ -138,8 +138,15 @@ fun AppUi(app: App, incoming: Uri?, setIncoming: (Uri?) -> Unit) {
                 },
             ) { padding ->
                 Box(Modifier.padding(padding).fillMaxSize()) {
-                    if (tab == 0) Library(app, stories.filter { base(it.lang) == mode }, mode) { openStory = it }
-                    else Words(app, mode)
+                    when (tab) {
+                        0 -> Library(
+                            app, stories.filter { base(it.lang) == mode }, mode,
+                            header = { TodayCard(app, due, { tab = 1 }, { making = true }) },
+                        ) { openStory = it }
+                        1 -> ReviewScreen(app, mode)
+                        2 -> Words(app, mode)
+                        else -> ProgressScreen(app, mode)
+                    }
                 }
             }
         }
@@ -198,29 +205,19 @@ private fun ImportDialog(app: App, uri: Uri, mode: String, onDismiss: () -> Unit
 }
 
 @Composable
-private fun Library(app: App, stories: List<Story>, mode: String, onOpen: (Long) -> Unit) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember(mode) { mutableStateOf(false) }
-    val copyPrompt = @Composable {
-        TextButton({
-            clipboard.setText(AnnotatedString(storyPrompt(languageName(mode))))
-            copied = true
-        }) {
-            Text(if (copied) "Copied. Paste it into Claude." else "Copy a story prompt for Claude")
-        }
-    }
+private fun Library(
+    app: App, stories: List<Story>, mode: String, header: @Composable () -> Unit, onOpen: (Long) -> Unit,
+) {
     var deleting by remember { mutableStateOf<Story?>(null) }
 
-    if (stories.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("No ${languageName(mode)} stories yet. Import a PDF, or share one to this app from Claude.")
-                copyPrompt()
-            }
-        }
-    }
     LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-        if (stories.isNotEmpty()) item { Box(Modifier.padding(horizontal = 8.dp)) { copyPrompt() } }
+        item { header() }
+        if (stories.isEmpty()) item {
+            Text(
+                "No ${languageName(mode)} stories yet. Tap \"Make my next story\", or import a PDF you already have.",
+                Modifier.padding(32.dp),
+            )
+        }
         items(stories, key = { it.id }) { story ->
             ListItem(
                 headlineContent = { Text(story.title) },
@@ -256,166 +253,6 @@ private fun Library(app: App, stories: List<Story>, mode: String, onOpen: (Long)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Reader(app: App, storyId: Long, onBack: () -> Unit) {
-    val player = app.player
-    LaunchedEffect(storyId) { player.open(storyId) }
-    val state by player.state.collectAsState()
-    if (state.story?.id != storyId) return
-    val chapters = remember(state.sentences) { TextProcessing.chapters(state.sentences) }
-    val chapter = chapters.indexOfLast { it.start <= state.index }
-    // Only the current chapter is shown.
-    val from = chapters.getOrNull(chapter)?.start ?: 0
-    val until = chapters.getOrNull(chapter)?.end ?: state.sentences.size
-    val list = rememberLazyListState()
-    LaunchedEffect(state.index, from) { list.animateScrollToItem((state.index - from - 2).coerceAtLeast(0)) }
-    var chapterMenu by remember { mutableStateOf(false) }
-    var about by remember { mutableStateOf(false) }
-    if (about) About(app, state.story!!, state.sentences) { about = false }
-    var voices by remember { mutableStateOf(false) }
-    if (voices) {
-        BackHandler { voices = false }
-        VoiceScreen(app, state.story!!.lang, state.sentences.getOrNull(state.index)?.text.orEmpty()) { voices = false }
-        return
-    }
-    var tapped by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    tapped?.let { (word, index) ->
-        WordSheet(app, word, state.story!!.lang, state.story!!.notes, { player.seek(index) }) { tapped = null }
-    }
-    val locale = remember(storyId) { Locale.forLanguageTag(state.story!!.lang) }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(state.story!!.title, maxLines = 1) },
-                navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    if (chapters.isNotEmpty()) Box {
-                        IconButton({ chapterMenu = true }) { Icon(Icons.AutoMirrored.Filled.List, "Chapters") }
-                        DropdownMenu(chapterMenu, { chapterMenu = false }) {
-                            chapters.forEachIndexed { i, c ->
-                                DropdownMenuItem(
-                                    { Text(c.title, fontWeight = if (i == chapter) FontWeight.Bold else null) },
-                                    { player.seek(c.start); chapterMenu = false },
-                                )
-                            }
-                        }
-                    }
-                    IconButton({ player.pause(); voices = true }) { Icon(Icons.Default.RecordVoiceOver, "Voice") }
-                    IconButton({ about = true }) { Icon(Icons.Default.Info, "Vocabulary and difficulty") }
-                },
-            )
-        },
-        bottomBar = {
-            Surface(tonalElevation = 3.dp) {
-                Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    val part = if (chapters.isEmpty()) "" else "Chapter ${chapter + 1} of ${chapters.size} · "
-                    Text("${part}sentence ${state.index - from + 1} of ${until - from}")
-                    Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                        IconButton({ player.seek(state.index - 1) }) { Icon(Icons.Default.SkipPrevious, "Previous") }
-                        FilledIconButton({ player.toggle() }, Modifier.size(64.dp)) {
-                            Icon(
-                                if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                if (state.playing) "Pause" else "Play",
-                            )
-                        }
-                        IconButton({ player.seek(state.index + 1) }) { Icon(Icons.Default.SkipNext, "Next") }
-                    }
-                    var rate by remember(state.rate) { mutableStateOf(state.rate) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${"%.1f".format(rate)}×")
-                        Slider(
-                            rate, { rate = it }, Modifier.padding(start = 8.dp),
-                            valueRange = 0.5f..1.5f, steps = 9,
-                            onValueChangeFinished = { player.setRate(rate) },
-                        )
-                    }
-                }
-            }
-        },
-    ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), list, PaddingValues(16.dp)) {
-            itemsIndexed(state.sentences.subList(from, until)) { offset, sentence ->
-                val i = from + offset
-                val current = i == state.index
-                val highlight = MaterialTheme.colorScheme.primary
-                val text = buildAnnotatedString {
-                    append(sentence.text)
-                    val spoken = state.spoken
-                    if (current && spoken != null && spoken.first >= 0 && spoken.last < sentence.text.length) {
-                        addStyle(SpanStyle(color = highlight, fontWeight = FontWeight.Bold), spoken.first, spoken.last + 1)
-                    }
-                }
-                var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-                Text(
-                    text,
-                    onTextLayout = { layout = it },
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = if (sentence.startsParagraph && offset > 0) 16.dp else 0.dp)
-                        .background(
-                            if (current) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surface
-                        )
-                        .padding(8.dp)
-                        // Tap a word for its meaning; tap elsewhere or hold to read from this sentence.
-                        .pointerInput(sentence, i) {
-                            detectTapGestures(
-                                onLongPress = { player.seek(i) },
-                                onTap = { point ->
-                                    val word = layout?.let { l ->
-                                        val near = l.getOffsetForPosition(point)
-                                        listOf(near, near - 1)
-                                            .firstOrNull { it in sentence.text.indices && l.getBoundingBox(it).contains(point) }
-                                            ?.let { TextProcessing.wordAt(sentence.text, it, locale) }
-                                    }
-                                    if (word == null) player.seek(i) else {
-                                        player.pause()
-                                        tapped = word to i
-                                    }
-                                },
-                            )
-                        },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun About(app: App, story: Story, sentences: List<Sentence>, onClose: () -> Unit) {
-    val locale = Locale.forLanguageTag(story.lang)
-    val words = remember(sentences) { sentences.flatMap { TextProcessing.words(it.text, locale) } }
-    val heard = remember {
-        app.store.words().filter { it.lang == base(story.lang) }.map { it.word }.toSet()
-    }
-    val unique = words.groupingBy { it }.eachCount()
-    val new = unique.filterKeys { it !in heard }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("About this story") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                val share = if (unique.isEmpty()) 0 else new.size * 100 / unique.size
-                Text("${words.size} words, ${unique.size} different. ${new.size} are new to you ($share%).")
-                if (new.isNotEmpty()) {
-                    val top = new.entries.sortedByDescending { it.value }.take(15).joinToString { it.key }
-                    Text("Most used new words: $top")
-                }
-                HorizontalDivider()
-                Text(story.notes.ifEmpty {
-                    "No grammar notes in this PDF. Use \"Copy a story prompt for Claude\" on the Stories screen " +
-                        "so your next story includes them."
-                })
-            }
-        },
-        confirmButton = { TextButton(onClose) { Text("Close") } },
-    )
-}
-
 @Composable
 private fun Words(app: App, mode: String) {
     val version by app.store.version.collectAsState()
@@ -435,7 +272,7 @@ private fun Words(app: App, mode: String) {
             label = { Text("Search") }, singleLine = true)
         var tapped by remember { mutableStateOf<String?>(null) }
         val tag = LANGUAGES.first { base(it) == mode }
-        tapped?.let { WordSheet(app, it, tag, "", null) { tapped = null } }
+        tapped?.let { WordSheet(app, it, tag, "", "", null) { tapped = null } }
         LazyColumn {
             items(words, key = { it.word }) {
                 ListItem(
@@ -448,112 +285,3 @@ private fun Words(app: App, mode: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WordSheet(
-    app: App, word: String, tag: String, notes: String, readFromHere: (() -> Unit)?, onClose: () -> Unit,
-) {
-    val locale = remember(tag) { Locale.forLanguageTag(tag) }
-    var translation by remember(word) { mutableStateOf<Result<String>?>(null) }
-    LaunchedEffect(word) { Translator.toEnglish(word, tag) { translation = it } }
-    val heard = remember(word) {
-        val key = TextProcessing.words(word, locale).singleOrNull()
-        app.store.words().firstOrNull { it.lang == base(tag) && it.word == key }?.count ?: 0
-    }
-    ModalBottomSheet(onDismissRequest = onClose) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-            Text(word, style = MaterialTheme.typography.headlineMedium)
-            val result = translation
-            if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else result.fold(
-                { Text(it, style = MaterialTheme.typography.titleLarge) },
-                { Text(it.message.orEmpty(), color = MaterialTheme.colorScheme.error) },
-            )
-            TextProcessing.gloss(notes, word, locale)?.let { Text("In this story's notes: $it") }
-            Text("Heard $heard×")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ app.player.say(word, tag) }) { Text("Say it") }
-                if (readFromHere != null) Button({ readFromHere(); onClose() }) { Text("Read from here") }
-            }
-            Text("Translated by Google", style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.navigationBarsPadding())
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VoiceScreen(app: App, tag: String, sample: String, onClose: () -> Unit) {
-    val player = app.player
-    val context = LocalContext.current
-    var choice by remember { mutableStateOf(player.voiceChoice(tag)) }
-    var key by remember { mutableStateOf(player.cloudKey) }
-    var typed by remember { mutableStateOf("") }
-    var cloud by remember { mutableStateOf<Result<List<CloudVoice>>?>(null) }
-    val phone = remember { player.phoneVoices(tag) }
-    val state by player.state.collectAsState()
-    LaunchedEffect(key) {
-        cloud = null
-        if (key.isNotEmpty()) player.cloudVoices(tag) { cloud = it }
-    }
-    fun choose(value: String) {
-        choice = value
-        player.setVoiceChoice(tag, value)
-        player.say(sample.take(200), tag)
-    }
-
-    @Composable
-    fun option(label: String, value: String) {
-        Row(Modifier.fillMaxWidth().clickable { choose(value) }, verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(choice == value, { choose(value) })
-            Text(label)
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("${languageName(base(tag))} voice") },
-                navigationIcon = { IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            )
-        },
-    ) { padding ->
-            Column(
-                Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                Arrangement.spacedBy(4.dp),
-            ) {
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Text("AI voice (most natural)", style = MaterialTheme.typography.titleMedium)
-                if (key.isEmpty()) {
-                    Text("Uses Google Cloud Text-to-Speech with your own API key. It needs internet, and Google charges beyond its monthly free allowance.")
-                    OutlinedTextField(typed, { typed = it }, label = { Text("API key") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation())
-                    TextButton({ player.cloudKey = typed; key = player.cloudKey }, enabled = typed.isNotBlank()) {
-                        Text("Save key")
-                    }
-                } else {
-                    val result = cloud
-                    if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else result.fold(
-                        { list ->
-                            if (list.isEmpty()) Text("Google has no AI voice for this language.")
-                            list.forEach { option(it.label, "cloud:${it.name}") }
-                        },
-                        { Text("Couldn't get voices: ${it.message}", color = MaterialTheme.colorScheme.error) },
-                    )
-                    TextButton({ player.cloudKey = ""; key = "" }) { Text("Remove API key") }
-                }
-                HorizontalDivider()
-                Text("Phone voices (free)", style = MaterialTheme.typography.titleMedium)
-                option("Automatic", "")
-                phone.forEachIndexed { i, voice ->
-                    val quality = if (voice.quality >= Voice.QUALITY_HIGH) " · high quality" else ""
-                    val online = if (voice.isNetworkConnectionRequired) " · online" else ""
-                    option("Voice ${i + 1} · ${voice.locale.country}$quality$online", "phone:${voice.name}")
-                }
-                TextButton({
-                    runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                }) { Text("Phone speech settings") }
-        }
-    }
-}

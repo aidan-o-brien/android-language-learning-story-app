@@ -11,8 +11,8 @@ android {
         applicationId = "com.storylistener"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         // Phones only: leaves out the translator's large x86 emulator libraries.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

@@ -11,6 +11,7 @@ import android.media.MediaPlayer
 import android.speech.tts.Voice
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
@@ -30,6 +31,13 @@ data class PlayerState(
     val spoken: IntRange? = null,
     val rate: Float = 1f,
     val error: String? = null,
+    /** Practice options: pause after each sentence to repeat it, and hear each one again slowly. */
+    val repeatPause: Boolean = false,
+    val slowReplay: Boolean = false,
+    /** Stop after this many minutes; 0 for no timer. */
+    val sleepMinutes: Int = 0,
+    /** Quiet while the listener repeats the sentence. */
+    val yourTurn: Boolean = false,
 )
 
 /** Reads a story one sentence at a time. All methods must be called on the main thread. */
@@ -49,6 +57,14 @@ class Player(private val context: Context, private val store: Store) {
     /** Counts previews and single words, so a slow one doesn't play after something newer. */
     private var sample = 0
     private var playWhenReady = false
+    private var sayWhenReady: (() -> Unit)? = null
+    /** When the sentence being spoken started, to time listening. 0 if nothing is. */
+    private var startedAt = 0L
+    /** True for the slow second reading of a sentence. */
+    private var replaying = false
+    /** Where to carry on if paused after a sentence was counted but before the next one began. */
+    private var resumeAt: Int? = null
+    private var sleepAt = 0L
     /** Identifies the latest utterance, so callbacks from cancelled ones are ignored. */
     private var generation = 0
 
@@ -57,6 +73,8 @@ class Player(private val context: Context, private val store: Store) {
             ready = status == TextToSpeech.SUCCESS
             if (!ready) fail("Text-to-speech isn't available on this phone.")
             else if (playWhenReady) speak()
+            else sayWhenReady?.invoke()
+            sayWhenReady = null
         }
     }
 
@@ -72,10 +90,14 @@ class Player(private val context: Context, private val store: Store) {
         .build()
 
     init {
-        _state.value = PlayerState(rate = prefs.getFloat("rate", 1f))
+        _state.value = PlayerState(
+            rate = prefs.getFloat("rate", 1f),
+            repeatPause = prefs.getBoolean("repeat_pause", false),
+            slowReplay = prefs.getBoolean("slow_replay", false),
+        )
         tts.setAudioAttributes(attributes)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) {}
+            override fun onStart(id: String) = onMain(id) { startedAt = SystemClock.elapsedRealtime() }
             override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) = onMain(id) {
                 _state.value = _state.value.copy(spoken = start until end)
             }
@@ -94,6 +116,7 @@ class Player(private val context: Context, private val store: Store) {
         pause()
         val story = store.story(storyId) ?: return
         val sentences = store.sentences(storyId)
+        forgetSentence()
         _state.value = _state.value.copy(
             story = story,
             sentences = sentences,
@@ -105,7 +128,9 @@ class Player(private val context: Context, private val store: Store) {
 
     fun close() {
         pause()
-        _state.value = PlayerState(rate = _state.value.rate)
+        forgetSentence()
+        val s = _state.value
+        _state.value = PlayerState(rate = s.rate, repeatPause = s.repeatPause, slowReplay = s.slowReplay)
     }
 
     fun toggle() = if (_state.value.playing) pause() else play()
@@ -113,6 +138,8 @@ class Player(private val context: Context, private val store: Store) {
     fun play() {
         if (_state.value.sentences.isEmpty()) return
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
+        // A timer that ran out while paused shouldn't stop this new session.
+        if (sleepAt != 0L && SystemClock.elapsedRealtime() >= sleepAt) setSleep(0)
         _state.value = _state.value.copy(playing = true, error = null)
         ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
         speak()
@@ -124,7 +151,9 @@ class Player(private val context: Context, private val store: Store) {
         generation++
         stopAudio()
         audio.abandonAudioFocusRequest(focus)
-        _state.value = _state.value.copy(playing = false, spoken = null)
+        val index = resumeAt ?: _state.value.index
+        forgetSentence()
+        _state.value = _state.value.copy(index = index, playing = false, spoken = null, yourTurn = false)
     }
 
     fun seek(index: Int) {
@@ -133,10 +162,34 @@ class Player(private val context: Context, private val store: Store) {
         if (index !in s.sentences.indices) return
         generation++
         stopAudio()
+        forgetSentence()
         store.setPosition(story.id, index)
-        _state.value = s.copy(index = index, spoken = null)
+        _state.value = s.copy(index = index, spoken = null, yourTurn = false)
         if (s.playing) speak()
     }
+
+    fun setRepeatPause(on: Boolean) {
+        prefs.edit().putBoolean("repeat_pause", on).apply()
+        _state.value = _state.value.copy(repeatPause = on)
+    }
+
+    fun setSlowReplay(on: Boolean) {
+        prefs.edit().putBoolean("slow_replay", on).apply()
+        _state.value = _state.value.copy(slowReplay = on)
+    }
+
+    fun setSleep(minutes: Int) {
+        sleepAt = if (minutes == 0) 0 else SystemClock.elapsedRealtime() + minutes * 60_000L
+        _state.value = _state.value.copy(sleepMinutes = minutes)
+    }
+
+    private fun forgetSentence() {
+        startedAt = 0
+        replaying = false
+        resumeAt = null
+    }
+
+    private val speed get() = _state.value.rate * if (replaying) 0.75f else 1f
 
     fun setRate(rate: Float) {
         prefs.edit().putFloat("rate", rate).apply()
@@ -197,9 +250,14 @@ class Player(private val context: Context, private val store: Store) {
                         .onFailure { _state.value = _state.value.copy(error = "AI voice: ${it.message}") }
                 }
             }
-        } else if (ready && usePhoneVoice(tag, choice)) {
+        } else if (!ready) {
+            sayWhenReady = { say(text, tag) }
+        } else if (usePhoneVoice(tag, choice)) {
             tts.setSpeechRate(_state.value.rate)
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sample")
+        } else {
+            val language = Locale.forLanguageTag(tag).displayName
+            _state.value = _state.value.copy(error = "No $language voice installed.")
         }
     }
 
@@ -238,14 +296,14 @@ class Player(private val context: Context, private val store: Store) {
             fail("No $language voice installed. Add one in your phone's text-to-speech settings.")
             return
         }
-        tts.setSpeechRate(s.rate)
-        _state.value = s.copy(spoken = null)
+        tts.setSpeechRate(speed)
+        _state.value = s.copy(spoken = null, yourTurn = false)
         tts.speak(s.sentences[s.index].text, TextToSpeech.QUEUE_FLUSH, null, "${++generation}")
     }
 
     private fun speakWithCloud(s: PlayerState, voice: String) {
         stopAudio()
-        _state.value = s.copy(spoken = null)
+        _state.value = s.copy(spoken = null, yourTurn = false)
         val id = "${++generation}"
         val key = cloudKey
         val text = s.sentences[s.index].text
@@ -253,7 +311,10 @@ class Player(private val context: Context, private val store: Store) {
         network.execute {
             val file = runCatching { audioFile(key, voice, text) }
             onMain(id) {
-                file.mapCatching { playFile(it) { onMain(id) { finishedSentence() } } }
+                file.mapCatching {
+                    playFile(it) { onMain(id) { finishedSentence() } }
+                    startedAt = SystemClock.elapsedRealtime()
+                }
                     .onFailure { fail("AI voice: ${it.message}") }
             }
         }
@@ -282,7 +343,7 @@ class Player(private val context: Context, private val store: Store) {
             setAudioAttributes(attributes)
             setDataSource(file.path)
             prepare()
-            playbackParams = playbackParams.setSpeed(_state.value.rate)
+            playbackParams = playbackParams.setSpeed(speed)
             setOnCompletionListener { onDone() }
             start()
         }
@@ -297,18 +358,47 @@ class Player(private val context: Context, private val store: Store) {
     private fun finishedSentence() {
         val s = _state.value
         val story = s.story ?: return
-        val locale = Locale.forLanguageTag(story.lang)
-        store.recordHeard(
-            story.id, s.index, s.sentences.size, story.lang,
-            TextProcessing.words(s.sentences[s.index].text, locale)
-        )
-        if (s.index == s.sentences.lastIndex) {
-            pause()
-            _state.value = _state.value.copy(index = 0)
+        val spent = if (startedAt == 0L) 0L else SystemClock.elapsedRealtime() - startedAt
+        startedAt = 0
+        val again = s.slowReplay && !replaying
+        if (again) {
+            store.recordListening(story.lang, spent)
         } else {
-            _state.value = s.copy(index = s.index + 1, spoken = null)
-            speak()
+            val locale = Locale.forLanguageTag(story.lang)
+            store.recordHeard(
+                story.id, s.index, s.sentences.size, story.lang,
+                TextProcessing.words(s.sentences[s.index].text, locale), spent
+            )
+            resumeAt = if (s.index == s.sentences.lastIndex) 0 else s.index + 1
         }
+        val slept = sleepAt != 0L && SystemClock.elapsedRealtime() >= sleepAt
+        if (slept && !again) {
+            setSleep(0)
+            pause()
+            return
+        }
+        // The slow replay follows straight on; the pause to repeat comes after the last reading.
+        if (again || !s.repeatPause) {
+            carryOn(again)
+        } else {
+            _state.value = _state.value.copy(yourTurn = true, spoken = null)
+            val id = "${++generation}"
+            main.postDelayed({ onMain(id) { carryOn(false) } }, Learning.repeatPause(spent))
+        }
+    }
+
+    private fun carryOn(again: Boolean) {
+        val s = _state.value
+        replaying = again
+        if (!again) {
+            if (s.index == s.sentences.lastIndex) {
+                pause()
+                return
+            }
+            resumeAt = null
+            _state.value = s.copy(index = s.index + 1, spoken = null)
+        }
+        speak()
     }
 
     private fun fail(message: String) {

@@ -175,6 +175,16 @@ object TextProcessing {
             .filter { token -> token.any { it.isLetter() } }
             .map { it.lowercase(locale).replace('’', '\'') }
 
+    /** Where each word is in a sentence, with the word as [words] would return it. */
+    fun wordRanges(sentence: String, locale: Locale): List<Pair<IntRange, String>> {
+        var start = 0
+        return split(sentence, BreakIterator.getWordInstance(locale)).mapNotNull { token ->
+            val range = start until start + token.length
+            start += token.length
+            words(token, locale).singleOrNull()?.let { range to it }
+        }
+    }
+
     /** The word covering character [index], or null if that is a space, punctuation or a number. */
     fun wordAt(sentence: String, index: Int, locale: Locale): String? {
         var start = 0
