@@ -32,6 +32,22 @@ object Learning {
     /** How long to stay quiet so the listener can repeat a sentence that took [spoken] ms. */
     fun repeatPause(spoken: Long): Long = (spoken * 13 / 10).coerceIn(1500, 20_000)
 
+    /** The request sent straight to Claude; the reply's shape is set separately. */
+    fun storyRequest(r: StoryRequest): String {
+        val about = r.topic.trim().ifEmpty { "a topic of your choice, something with a bit of suspense or humour" }
+        val shape = if (r.chapters == 1) "as a single chapter of about 300 words"
+        else "in ${r.chapters} chapters of about 300 words each"
+        val words = if (r.reuse.isEmpty()) "" else
+            "\nI'm learning these words, so use each of them naturally at least twice: ${r.reuse.joinToString(", ")}."
+        return """
+            |Write a story in ${r.language} at ${r.level} level, about $about, $shape.$words
+            |Write the story title and the chapter titles in ${r.language}.
+            |Then describe it in English: the CEFR level; two or three sentences on how hard the grammar is and which
+            |tenses and structures it uses; one sentence on the themes and difficulty of the vocabulary; and up to
+            |12 key words from the story, each with its meaning.
+        """.trimMargin()
+    }
+
     fun storyPrompt(language: String, level: String, topic: String, chapters: Int, reuse: List<String>): String {
         val about = topic.trim().ifEmpty { "a topic of your choice, something with a bit of suspense or humour" }
         val shape = if (chapters == 1) "about 300 words long" else "in $chapters chapters of about 300 words each"

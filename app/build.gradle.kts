@@ -11,8 +11,8 @@ android {
         applicationId = "com.storylistener"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         // Phones only: leaves out the translator's large x86 emulator libraries.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -37,6 +37,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.anthropic:anthropic-java:3.24.0")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")

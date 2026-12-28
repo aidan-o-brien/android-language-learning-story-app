@@ -85,7 +85,11 @@ fun AppUi(app: App, incoming: Uri?, setIncoming: (Uri?) -> Unit) {
         val id = openStory
         if (making) {
             BackHandler { making = false }
-            NextStoryScreen(app, mode) { making = false }
+            NextStoryScreen(app, mode, onClose = { making = false }) {
+                making = false
+                app.store.story(it)?.let { story -> setMode(story.lang) }
+                openStory = it
+            }
         } else if (id != null) {
             BackHandler { openStory = null }
             Reader(app, id) { openStory = null }
@@ -141,7 +145,12 @@ fun AppUi(app: App, incoming: Uri?, setIncoming: (Uri?) -> Unit) {
                     when (tab) {
                         0 -> Library(
                             app, stories.filter { base(it.lang) == mode }, mode,
-                            header = { TodayCard(app, due, { tab = 1 }, { making = true }) },
+                            header = {
+                                TodayCard(app, due, { tab = 1 }, { making = true }) {
+                                    app.store.story(it)?.let { story -> setMode(story.lang) }
+                                    openStory = it
+                                }
+                            },
                         ) { openStory = it }
                         1 -> ReviewScreen(app, mode)
                         2 -> Words(app, mode)

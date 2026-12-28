@@ -32,7 +32,8 @@ private fun goalOf(context: Context) =
 
 /** The streak, today's goal and what to do next, at the top of the story list. */
 @Composable
-fun TodayCard(app: App, due: Int, onReview: () -> Unit, onNewStory: () -> Unit) {
+fun TodayCard(app: App, due: Int, onReview: () -> Unit, onNewStory: () -> Unit, onOpenStory: (Long) -> Unit) {
+    val writing by app.writer.state.collectAsState()
     val context = LocalContext.current
     val version by app.store.version.collectAsState()
     val days = remember(version) { app.store.days() }
@@ -46,7 +47,21 @@ fun TodayCard(app: App, due: Int, onReview: () -> Unit, onNewStory: () -> Unit) 
             }
             LinearProgressIndicator(progress = { (today.toFloat() / goal).coerceAtMost(1f) }, Modifier.fillMaxWidth())
             if (due > 0) Button(onReview, Modifier.fillMaxWidth()) { Text(if (due == 1) "Review 1 word" else "Review $due words") }
-            OutlinedButton(onNewStory, Modifier.fillMaxWidth()) { Text("Make my next story") }
+            when (val now = writing) {
+                Writing.Running -> OutlinedButton(onNewStory, Modifier.fillMaxWidth()) { Text("Writing your story…") }
+                is Writing.Done -> {
+                    Text(
+                        "\"${now.title}\" is ready. It cost about ${"%.1f".format(now.cost * 100)}¢.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button({ app.writer.clear(); onOpenStory(now.storyId) }, Modifier.fillMaxWidth()) { Text("Listen") }
+                    OutlinedButton(onNewStory, Modifier.fillMaxWidth()) { Text("Make another story") }
+                }
+                else -> {
+                    if (now is Writing.Failed) Text(now.message, color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onNewStory, Modifier.fillMaxWidth()) { Text("Make my next story") }
+                }
+            }
         }
     }
 }

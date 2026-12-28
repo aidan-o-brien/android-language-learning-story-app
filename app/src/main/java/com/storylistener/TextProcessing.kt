@@ -95,6 +95,18 @@ object TextProcessing {
             if (noteItem.matches(it.removePrefix(PARAGRAPH))) PARAGRAPH + it.removePrefix(PARAGRAPH) else it
         }).joinToString("\n")
 
+    /** Sentences for a story that arrives already divided into chapters and paragraphs. */
+    fun fromChapters(title: String, chapters: List<Pair<String, List<String>>>, locale: Locale): List<Sentence> {
+        val result = sentences(title, locale).toMutableList()
+        for ((heading, paragraphs) in chapters) {
+            val start = result.size
+            if (chapters.size > 1) result.addAll(sentences(heading, locale))
+            paragraphs.forEach { result.addAll(sentences(it, locale)) }
+            if (chapters.size > 1 && start < result.size) result[start] = result[start].copy(chapter = heading)
+        }
+        return result
+    }
+
     /** The chapters of a story; empty unless there are at least two. */
     fun chapters(sentences: List<Sentence>): List<Chapter> {
         val starts = sentences.indices.filter { sentences[it].chapter != null }
@@ -160,10 +172,39 @@ object TextProcessing {
     }
 
     fun sentences(raw: String, locale: Locale): List<Sentence> = paragraphs(raw).flatMap { p ->
-        split(p, BreakIterator.getSentenceInstance(locale))
+        keepQuotesTogether(split(p, BreakIterator.getSentenceInstance(locale)))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .mapIndexed { i, s -> Sentence(s, i == 0) }
+    }
+
+    private val closingMark = Regex("^([»”“)\\]]+)(\\s+|$|(?=\\p{P}))(.*)", RegexOption.DOT_MATCHES_ALL)
+
+    /**
+     * A sentence can be broken just before the mark that closes it, as in French « Viens ! » dit-il.
+     * The mark goes back with its sentence, and so does the rest of the piece unless it starts a new one.
+     */
+    internal fun keepQuotesTogether(pieces: List<String>): List<String> {
+        val result = mutableListOf<String>()
+        for (piece in pieces) {
+            val match = closingMark.find(piece)
+            if (result.isNotEmpty() && piece.none { it.isLetterOrDigit() }) {
+                result[result.lastIndex] += piece // a mark left on its own
+                continue
+            }
+            if (match == null || result.isEmpty()) {
+                result.add(piece)
+                continue
+            }
+            val (mark, space, rest) = match.destructured
+            if (rest.firstOrNull()?.let { it.isUpperCase() || it == '«' } == true) {
+                result[result.lastIndex] += mark + space
+                result.add(rest)
+            } else {
+                result[result.lastIndex] += piece
+            }
+        }
+        return result
     }
 
     /** "es-MX" and "es-ES" are both Spanish mode. */

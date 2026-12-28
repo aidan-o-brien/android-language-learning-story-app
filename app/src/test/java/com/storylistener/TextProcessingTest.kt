@@ -34,4 +34,20 @@ class TextProcessingTest {
             TextProcessing.words("El gato, y el perro: 3!", es)
         )
     }
+
+    @Test fun aClosingQuoteStaysWithItsSentence() {
+        fun split(text: String, tag: String = "fr-FR") =
+            TextProcessing.sentences(text, java.util.Locale.forLanguageTag(tag)).map { it.text }
+        assertEquals(listOf("« Où es-tu ? » dit Lina."), split("« Où es-tu ? » dit Lina."))
+        // Android breaks here before the closing mark; the computer running this test doesn't break at all.
+        assertEquals(
+            listOf("Il dit : « Viens. » ", "Puis il part."),
+            TextProcessing.keepQuotesTogether(listOf("Il dit : « Viens. ", "» Puis il part.")),
+        )
+        // German opens a quote with », and its closing « can be broken off on its own.
+        assertEquals(
+            listOf("Er ruft. ", "»Komm her!«"),
+            TextProcessing.keepQuotesTogether(listOf("Er ruft. ", "»Komm her!", "«")),
+        )
+    }
 }

@@ -1,6 +1,6 @@
 # Story Listener
 
-Import a PDF story and have your phone read it aloud. Tracks your place in each story and how
+Have Claude write a story at your level, or import a PDF, and hear it read aloud. Tracks your place in each story and how
 many times you've heard each word. Android 8.0 or newer.
 
 ## Using it
@@ -8,13 +8,28 @@ The idea is a loop: get a story, listen to it, keep the words you didn't know, a
 in the next story.
 
 1. Pick a language mode at the top.
-2. Tap **Make my next story**, choose a level, length and topic, and send the request to the Claude app.
-   It asks Claude to reuse the words you're learning. Share the PDF back to Story Listener.
+2. Tap **Make my next story**, choose a level, length and topic, then **Write my story**. Claude is asked
+   to reuse the words you're learning, and the story goes straight into your library.
 3. Press play. Tap a word to see it in English and **Save for review**; saved words are underlined.
    Tap elsewhere in a sentence, or hold it, to read from there.
 4. **Review** brings saved words back as flashcards, after 1, 3, 7, 14, 30, then 60 days.
    "Forgot" starts a card again. *Listen first* plays the sentence before showing it.
 5. **Progress** shows your streak, daily goal and last seven days, and saves or restores a backup.
+
+### Writing stories in the app
+This needs your own Claude API key: create one at <https://platform.claude.com>, add some credit, and
+paste it into the app once. API use is billed separately from a Claude subscription. Opus 5.6 is the
+default at roughly 5¢ a story; Sonnet 5.6 and Haiku 5.5 cost less. The actual cost of each story is
+shown when it's ready. A monthly spend limit can be set on the same site.
+
+The key stays on the phone, is left out of backups, and is sent only to Claude. The level, length,
+topic and the words you're learning are sent with each request.
+
+Writing carries on if you leave the app, and a notification says when the story is ready (allow
+notifications to see it).
+
+Without a key, **Send to Claude** hands the same request to the Claude app; share the PDF it makes
+back to Story Listener, or add any PDF with the + button.
 
 ### Listening practice
 Under each story (swipe the row to see them all):
