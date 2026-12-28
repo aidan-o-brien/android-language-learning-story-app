@@ -79,14 +79,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "stories.db", null, SC
         if (oldVersion < 3) createLearningTables(db)
     }
 
-    fun addStory(title: String, lang: String, content: StoryContent): Long {
+    /** [opened] places the story in the library, most recent first. */
+    fun addStory(
+        title: String, lang: String, content: StoryContent, opened: Long = System.currentTimeMillis(),
+    ): Long {
         var id = 0L
         write { db ->
             id = db.insertOrThrow("stories", null, ContentValues().apply {
                 put("title", title)
                 put("lang", lang)
                 put("notes", content.notes)
-                put("opened", System.currentTimeMillis())
+                put("opened", opened)
             })
             content.sentences.forEachIndexed { i, s ->
                 db.insertOrThrow("sentences", null, ContentValues().apply {

@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Examples.addNew(this, (application as App).store)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handle(intent)

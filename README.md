@@ -16,6 +16,14 @@ in the next story.
    "Forgot" starts a card again. *Listen first* plays the sentence before showing it.
 5. **Progress** shows your streak, daily goal and last seven days, and saves or restores a backup.
 
+### Stories included
+French mode starts with four classics retold at B1, each in five chapters: *Le Comte de Monte-Cristo*,
+*Les Misérables*, *Le Tour du monde en quatre-vingts jours* and *Le Fantôme de l'Opéra*. They sit below
+your own stories, and one you delete stays deleted.
+
+To include more, add a text file to `app/src/main/assets/stories/`, named like `fr-FR_5-name.txt`: a `# Title` line,
+`## Chapter` headings, one paragraph per line, then a `NOTES` line followed by the study notes.
+
 ### Writing stories in the app
 This needs your own Claude API key: create one at <https://platform.claude.com>, add some credit, and
 paste it into the app once. API use is billed separately from a Claude subscription. Opus 5.6 is the
